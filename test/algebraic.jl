@@ -164,3 +164,39 @@ end
 	end
 	@test ω^(-2) == conj(ω^2)
 end
+
+@testset "a vanishing Krawczyk preconditioner cannot certify existence" begin
+	# f(x) = h(x-1)^2 + 1 is strictly positive on the real axis.
+	h = big(2)^1000
+	f = [h+1, -2h, h]
+	b = ComplexBox(DyadicInterval(big(2), big(3), 0))
+	@test !AlgebraicNumbers.krawczyk(f, b, 64)
+	@test_throws ArgumentError AlgebraicNumber(f, 9//8)
+end
+
+@testset "integer indices and degree reduction in powers" begin
+	for n in (big(4), UInt(4))
+		@test s2^n == 4
+		@test root(AlgebraicNumber(16), n) == 2
+	end
+	@test s2^1_000_000 == big(1) << 500_000
+	@test ii^typemin(Int) == 1
+	@test (1 + ii)^big(17) == 256 * (1 + ii)
+end
+
+@testset "componentwise relative precision" begin
+	tiny = 1 // big(2)^200
+	for z in (tiny, complex(1, tiny), complex(-tiny, 1))
+		@test Complex{Float64}(AlgebraicNumber(z)) == Complex{Float64}(z)
+	end
+	setprecision(BigFloat, 16) do
+		@test real(Complex{Float64}(s2)) ≈ sqrt(2.0) rtol=eps(Float64)
+	end
+end
+
+@testset "boolean masks and low-precision phase recovery" begin
+	@test promote(true, s2) == (AlgebraicNumber(1), s2)
+	@test false + s2 == s2
+	z = exp_alg(11//15)
+	@test setprecision(() -> log_alg(z), BigFloat, 3) == 11//15
+end

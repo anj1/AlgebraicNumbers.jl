@@ -5,6 +5,7 @@ import Base.promote_rule
 convert(::Type{AlgebraicNumber}, x::Number) = AlgebraicNumber(x)
 
 # promotions
+promote_rule(::Type{Bool}, ::Type{AlgebraicNumber}) = AlgebraicNumber
 promote_rule(::Type{<:Integer}, ::Type{AlgebraicNumber}) = AlgebraicNumber
 promote_rule(::Type{<:Rational}, ::Type{AlgebraicNumber}) = AlgebraicNumber
 

@@ -224,6 +224,7 @@ function krawczyk(f::Vector{BigInt}, B::ComplexBox, prec::Int)
 	dfm = evalpoly_interval(df, m, prec)
 	contains_zero(dfm) && return false
 	C = midpoint(inv(dfm, prec))                        # any nonzero C works
+	contains_zero(C) && return false
 	K = m - mul(C, evalpoly_interval(f, m, prec), prec) +
 		mul(ComplexBox(1) - mul(C, dfB, prec), B - m, prec)
 	return issubset(K, B)
@@ -318,13 +319,20 @@ end
 /(a::AlgebraicNumber, b::AlgebraicNumber) = a * inv(b)
 
 function ^(a::AlgebraicNumber, n::Integer)
-	n < 0 && return inv(a)^(-n)
+	n < 0 && return inv(a)^(-big(n))
 	n == 0 && return one(AlgebraicNumber)
 	n == 1 && return a
 	isrational(a) && return AlgebraicNumber(rational_value(a)^n)
-	fs = irreducible_factors(composed_power(a.coeff, Int(n)))
+	# Bound the number of Newton sums per conjugate. Squaring can also
+	# reduce the degree before the remaining power is evaluated.
+	if n > 8
+		h = (a^2)^(n >> 1)
+		return isodd(n) ? h * a : h
+	end
+	n = Int(n)
+	fs = irreducible_factors(composed_power(a.coeff, n))
 	k = ndigits(n; base = 2)
-	return certify(fs, p -> pow_box(refine!(a, p + (n - 1) * max(mag(a.box), 0) + k + 2), Int(n), p + k + 2))
+	return certify(fs, p -> pow_box(refine!(a, p + (n - 1) * max(mag(a.box), 0) + k + 2), n, p + k + 2))
 end
 
 function pow_box(z::ComplexBox, n::Int, prec::Int)
@@ -346,9 +354,10 @@ The principal `n`-th root of `x`, i.e. the root with argument in (-π/n, π/n].
 """
 function root(a::AlgebraicNumber, n::Integer)
 	n == 0 && throw(ArgumentError("n must be nonzero"))
-	n < 0 && return root(inv(a), -n)
+	n < 0 && return root(inv(a), -big(n))
 	n == 1 && return a
 	iszero(a) && return zero(AlgebraicNumber)
+	n = Int(n)
 	if isrational(a) && rational_value(a) > 0
 		q = rational_value(a)
 		rn = BigInt(Nemo.iroot(Nemo.ZZ(numerator(q)), n))
@@ -359,12 +368,12 @@ function root(a::AlgebraicNumber, n::Integer)
 	end
 	# By the invariant, a's box is either exactly real or off the real axis,
 	# so it only needs refining away from 0 to avoid the branch cut.
-	fs = irreducible_factors(inflate(a.coeff, Int(n)))
+	fs = irreducible_factors(inflate(a.coeff, n))
 	return certify(fs, function (p)
 		A = refine!(a, p + 4)
 		contains_zero(A) && return nothing
 		A = refine!(a, p + 4 + max(-lower_log2(A), 0))
-		return principal_root_box(A, Int(n), p)
+		return principal_root_box(A, n, p)
 	end)
 end
 
@@ -412,11 +421,27 @@ end
 
 "Approximate `x` by a `Complex{T}` (correct up to about one ulp)."
 function approx(::Type{T}, x::AlgebraicNumber) where {T<:AbstractFloat}
-	p = precision(T) + 8
-	B = refine!(x, p)
-	B = refine!(x, p - min(mag(B), 0))     # small numbers need more absolute bits
-	m = midpoint(B)
-	return Complex{T}(T(to_bigfloat(m.re.lo, m.re.exp)), T(to_bigfloat(m.im.lo, m.im.exp)))
+	bits = precision(T)
+	function component(part, project)
+		p = bits + 8
+		I = part(refine!(x, p))
+		if contains_zero(I)
+			# An identically zero component will never refine away from zero.
+			(iszero_point(I) || iszero(project(x))) && return zero(T)
+			while contains_zero(I)
+				p = next_prec(p)
+				I = part(refine!(x, p))
+			end
+		end
+		# mag(d)-1 is a lower bound on log2 of the component's magnitude.
+		d = dist_from_zero(I)
+		p = bits + 8 - min(0, mag(d) - 1)
+		m = midpoint(part(refine!(x, p)))
+		return setprecision(BigFloat, bits) do
+			T(to_bigfloat(m.lo, m.exp))
+		end
+	end
+	return Complex{T}(component(b -> b.re, real), component(b -> b.im, imag))
 end
 
 Base.Complex{T}(x::AlgebraicNumber) where {T<:AbstractFloat} = approx(T, x)

@@ -44,10 +44,10 @@ function log_alg(a::AlgebraicNumber)
 	# the argument of a to within about 2^-prec, so k / denom (spaced
 	# 1/denom apart) is determined by rounding once 2^-prec ≪ 1/denom.
 	prec = 32 + ndigits(denom; base = 2)
-	z = setprecision(BigFloat, prec + 32) do
-		Complex{BigFloat}(approx(BigFloat, a))
+	r = setprecision(BigFloat, prec + 32) do
+		z = approx(BigFloat, a)
+		round(BigInt, denom * imag(log(z)) / BigFloat(π)) // denom
 	end
-	r = round(BigInt, denom * imag(log(z)) / BigFloat(π)) // denom
 	r = r <= -1 ? r + 2 : r
 	# Certify the candidate exactly.
 	exp_alg(r) == a || error("AlgebraicNumbers: log_alg failed to certify $r (bug)")
