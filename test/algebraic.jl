@@ -121,3 +121,46 @@ end
 	@test iszero(z)
 	@test_throws DivideError inv(z)
 end
+
+@testset "refining a wide Newton enclosure" begin
+	# The derivative at the left endpoint is only 1/32. Check both sides
+	# of the refined bracket against the exact equation.
+	f = BigInt[-2, 0, 1]
+	start = ComplexBox(DyadicInterval(big(1), big(128), 6))
+	x = AlgebraicNumbers.isolating_box(f, start, 32)
+	b = AlgebraicNumbers.refine!(x, 180)
+	@test b ⊆ start && isreal_exact(b) && width_le(b, 180)
+	@test 0 < lower(b.re)^2 < 2 < upper(b.re)^2
+end
+
+@testset "importing padded polynomial coefficients" begin
+	# A fixed-width coefficient buffer holding -6(3x-2).
+	coeffs = [12, -18, 0, 0]
+	x = AlgebraicNumber(coeffs, 0.67)
+	@test minpoly(x) == [-2, 3]
+	@test convert(Rational{Int}, x) == 2//3
+	@test coeffs == [12, -18, 0, 0]
+	@test_throws ArgumentError AlgebraicNumber(zero.(coeffs), 0)
+end
+
+@testset "sign after catastrophic cancellation" begin
+	# Rationalization gives an independent positive expression for the
+	# distance from sqrt(1 + d) to 1, well below Float64 resolution.
+	d = 1 // big(2)^240
+	r = sqrt(AlgebraicNumber(1 + d))
+	@test abs(1 - r) == d / (1 + r)
+end
+
+@testset "certifying a real root from a complex approximation" begin
+	x = AlgebraicNumber([-2, 0, 1], 1.414 + 0.001im)
+	@test isreal(x) && x == s2
+end
+
+@testset "orthogonality of Fourier modes of order five" begin
+	ω = exp_alg(2//5)
+	for k in 0:4
+		# Inner product of the constant mode with mode k.
+		@test sum(ω^(k*j) for j in 0:4) == (k == 0 ? 5 : 0)
+	end
+	@test ω^(-2) == conj(ω^2)
+end

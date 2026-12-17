@@ -3,6 +3,7 @@
 
 using Test
 using Random
+import AlgebraicNumbers
 import AlgebraicNumbers: DyadicInterval, ComplexBox, lower, upper, mul, sqr, hull,
 	round_outward, width_le, evalpoly_interval, sign_at, bisect, intersect_box,
 	isdisjoint_box, isinterior, midpoint, contains_zero
@@ -88,5 +89,49 @@ end
 		# exact sign at dyadic points
 		m, e = big(rand(rng, -100:100)), rand(rng, -4:8)
 		@test sign_at(c, m, e) == sign(p(e >= 0 ? m // big(2)^e : m * big(2)^-e // 1))
+	end
+end
+
+@testset "bisecting an isolating rectangle" begin
+	# The side with the larger integer span is shorter after scaling.
+	long = DyadicInterval(big(-1), big(2), 0)
+	short = DyadicInterval(big(-8), big(8), 5)
+	for (box, vertical) in ((ComplexBox(long, short), true), (ComplexBox(short, long), false))
+		a, b = bisect(box)
+		seam = intersect_box(a, b)
+		@test seam !== nothing
+		cut = vertical ? seam.re : seam.im
+		@test lower(cut) == upper(cut) == 1//2
+		@test a ⊆ box && b ⊆ box && box ⊆ hull(a, b)
+		@test !isinterior(a, box)
+		for x in (lower(box.re), upper(box.re)), y in (lower(box.im), upper(box.im))
+			@test complex(x, y) in a || complex(x, y) in b
+		end
+	end
+end
+
+@testset "principal square root across the branch cut" begin
+	# (e ± i)^2 lies immediately above or below the cut. Its exact
+	# square root gives an oracle even when the displacement is tiny.
+	e = 1 // big(2)^120
+	for w in (complex(e, 1), complex(e, -1))
+		z = ComplexBox(w^2, 260)
+		b = AlgebraicNumbers.principal_root_box(z, 2, 250)
+		@test w in b
+		@test width_le(b, 249)
+	end
+	above = ComplexBox(complex(e, 1)^2, 260)
+	across = hull(above, conj(above))
+	@test isnothing(AlgebraicNumbers.principal_root_box(across, 2, 250))
+	@test isnothing(AlgebraicNumbers.principal_root_box(hull(across, -across), 2, 250))
+end
+
+@testset "quarter turns after many complete revolutions" begin
+	turns = big(2)^200
+	for (offset, expected) in ((0//1, 1), (1//2, im), (1//1, -1), (3//2, -im))
+		phase = 2turns + offset
+		b = AlgebraicNumbers.exp_ipi_box(phase, 80)
+		@test AlgebraicNumbers.ispoint(b) && expected in b
+		@test AlgebraicNumbers.exp_alg(phase) == AlgebraicNumbers.AlgebraicNumber(expected)
 	end
 end
