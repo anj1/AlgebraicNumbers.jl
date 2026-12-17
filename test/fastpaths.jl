@@ -111,6 +111,14 @@ end
 	end
 	s2, s8 = sqrt(AlgebraicNumber(2)), sqrt(AlgebraicNumber(8))
 	@test s2 * s8 == 4
+	@test (-s2) * s8 == -4
+	@test (-s2) * (-s8) == 4
+	i2, i8 = sqrt(AlgebraicNumber(-2)), sqrt(AlgebraicNumber(-8))
+	@test i2 * i8 == -4
+	@test i2 * (-i8) == 4
+	@test sqrt(AlgebraicNumber(1 // 2)) * sqrt(AlgebraicNumber(1 // 8)) == 1 // 4
+	@test s2 * sqrt(AlgebraicNumber(3)) == sqrt(AlgebraicNumber(6))
+	@test s2 * sqrt(AlgebraicNumber(-3)) == sqrt(AlgebraicNumber(-6))
 	@test s2 + s8 == 3 * s2
 	@test s2 - s8 == -s2
 	@test iszero(s2 - s2)

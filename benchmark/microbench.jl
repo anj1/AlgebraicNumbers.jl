@@ -54,6 +54,9 @@ const qx = sqrt(K(2))
 const qy = sqrt(K(3))
 
 const s6, qs6 = sqrt(AlgebraicNumber(6)), sqrt(K(6))
+const s8, qs8 = sqrt(AlgebraicNumber(8)), sqrt(K(8))
+const i2, qi2 = sqrt(AlgebraicNumber(-2)), sqrt(K(-2))
+const i8, qi8 = sqrt(AlgebraicNumber(-8)), sqrt(K(-8))
 const c2, qc2 = cbrt(AlgebraicNumber(2)), Nemo.root(K(2), 3)
 const c3, qc3 = cbrt(AlgebraicNumber(3)), Nemo.root(K(3), 3)
 
@@ -64,6 +67,8 @@ const CASES = Any[
 	("x * x", () -> x * x, () -> qx * qx),
 	("pow2(x)", () -> pow2(x), nothing),
 	("x * y", () -> x * y, () -> qx * qy),
+	("√2 * √8", () -> x * s8, () -> qx * qs8),
+	("√(-2) * √(-8)", () -> i2 * i8, () -> qi2 * qi8),
 	("x + y == y + x", () -> x + y == y + x, () -> qx + qy == qy + qx),
 	("(x + y)^2 == 5 + 2√6", () -> (x + y)^2 == 5 + 2s6, () -> (qx + qy)^2 == 5 + 2qs6),
 	("sqrt(x + y)", () -> sqrt(x + y), () -> sqrt(qx + qy)),

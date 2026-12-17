@@ -415,6 +415,20 @@ end
 
 -(a::AlgebraicNumber, b::AlgebraicNumber) = a + (-b)
 
+function multiply_quadratic_radicals(a::AlgebraicNumber, b::AlgebraicNumber, P::Rational{BigInt})
+	r = rational_root(P, 2)
+	if r === nothing
+		# P is reduced, so clearing the denominator gives the minimal polynomial.
+		f = BigInt[-numerator(P), 0, denominator(P)]
+		return certify([f], product_enclosure(a, b))
+	end
+	# P > 0, so both roots are real or both are imaginary (i² = -1).
+	# The derivative 2ct excludes zero on each box, so the signs are certified.
+	negative = isreal(a) ? isnegative(a.box.re) != isnegative(b.box.re) :
+		isnegative(a.box.im) == isnegative(b.box.im)
+	return AlgebraicNumber(negative ? -r : r)
+end
+
 function *(a::AlgebraicNumber, b::AlgebraicNumber)
 	isrational(b) && return scale_rational(a, rational_value(b))
 	isrational(a) && return scale_rational(b, rational_value(a))
@@ -422,7 +436,9 @@ function *(a::AlgebraicNumber, b::AlgebraicNumber)
 	ra, rb = pure_radical(a), pure_radical(b)
 	if ra !== nothing && rb !== nothing && ra[1] == rb[1]
 		# Pure radicals of the same degree d: (αβ)ᵈ = αᵈ βᵈ is rational.
-		fs = binomial_factors(ra[2] * rb[2], ra[1])
+		P = ra[2] * rb[2]
+		ra[1] == 2 && return multiply_quadratic_radicals(a, b, P)
+		fs = binomial_factors(P, ra[1])
 		return certify(fs, product_enclosure(a, b))
 	end
 	fs = irreducible_factors(composed_product(a.coeff, b.coeff))
