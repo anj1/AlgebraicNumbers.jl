@@ -165,6 +165,36 @@ test_show()
 test_log_alg()
 test_trig_alg()
 
+function test_exact_equality()
+	# Coefficients must be compared exactly, not as floats.
+	x = big(2)^300
+	@test AlgebraicNumber(x) != AlgebraicNumber(x + 1)
+	@test AlgebraicNumber(x) == AlgebraicNumber(x)
+	@test AlgebraicNumber(x // 3) != AlgebraicNumber((x + 1) // 3)
+
+	# Minimal polynomials are canonical: primitive, positive leading coefficient.
+	@test AlgebraicNumber(-3//4).coeff == BigInt[3, 4]
+	@test AlgebraicNumber(BigInt[4, -2], Complex{BigFloat}(2)).coeff == BigInt[-2, 1]
+end
+
+function test_hash()
+	# hash must be consistent with isequal, including across types.
+	for v in (0, 1, -7, big(2)^100, 3//4, -5//2)
+		a = AlgebraicNumber(v)
+		@test isequal(a, v)
+		@test hash(a) == hash(v)
+	end
+	@test hash(sqrt(AlgebraicNumber(2))^2) == hash(2)
+	@test hash(sqrt(AlgebraicNumber(2))) == hash(sqrt(AlgebraicNumber(8)) / 2)
+
+	d = Dict(AlgebraicNumber(1) => :one)
+	@test haskey(d, 1)
+	@test length(Set([AlgebraicNumber(2), sqrt(AlgebraicNumber(4)), 2])) == 1
+end
+
+test_exact_equality()
+test_hash()
+
 # testcase of issue #5
 @test AlgebraicNumber(1)+sqrt(AlgebraicNumber(-1)) != AlgebraicNumber(2)
 

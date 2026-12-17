@@ -22,6 +22,24 @@ struct AlgebraicNumber{T<:Integer,F<:AbstractFloat} <: Number
 	coeff::Vector{T}
 	apprx::Complex{F}
 	prec::F
+	AlgebraicNumber{T,F}(coeff::Vector{T}, apprx::Complex{F}, prec::F) where {T<:Integer,F<:AbstractFloat} =
+		new{T,F}(canonical_poly(coeff), apprx, prec)
+end
+
+AlgebraicNumber(coeff::Vector{T}, apprx::Complex{F}, prec::F) where {T<:Integer,F<:AbstractFloat} =
+	AlgebraicNumber{T,F}(coeff, apprx, prec)
+
+# Canonical form of an integer polynomial (coefficients in ascending order):
+# primitive (content removed) and with a positive leading coefficient.
+# Two canonical minimal polynomials are equal iff their coefficients are.
+function canonical_poly(coeff::Vector{T}) where {T<:Integer}
+	g = gcd(coeff)
+	iszero(g) && throw(ArgumentError("the zero polynomial has no roots to represent"))
+	c = coeff .÷ g
+	if c[end] < 0
+		c .= .-c
+	end
+	return c
 end
 
 # algebraic number from just poly and approximation.
@@ -138,13 +156,20 @@ end
 function ==(an1::AlgebraicNumber,an2::AlgebraicNumber)
 	cf1 = an1.coeff
 	cf2 = an2.coeff
-	(cf1./cf1[end])==(cf2./cf2[end]) || return false
+	cf1 == cf2 || return false
 	prec1 = calc_precision(an1.coeff, an1.apprx)
 	prec2 = calc_precision(an2.coeff, an2.apprx)
 	return abs(an1.apprx-an2.apprx)<min(prec1,prec2)
 end
 
-hash(an::AlgebraicNumber, h::UInt) = hash(an.coeff/an.coeff[end], h)
+# Must agree with `==`, which compares canonical minimal polynomials.
+# Rational values hash like the corresponding `Rational`, so that hashing is
+# also consistent with `isequal(AlgebraicNumber(1), 1) == true`.
+function hash(an::AlgebraicNumber, h::UInt)
+	c = an.coeff
+	length(c) == 2 && return hash(-c[1] // c[2], h)
+	return hash(c, hash(:AlgebraicNumber, h))
+end
 
 inv(an::AlgebraicNumber) = AlgebraicNumber(reverse(an.coeff), inv(an.apprx))
 
