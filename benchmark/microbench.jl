@@ -54,6 +54,8 @@ const qx = sqrt(K(2))
 const qy = sqrt(K(3))
 
 const s6, qs6 = sqrt(AlgebraicNumber(6)), sqrt(K(6))
+const c2, qc2 = cbrt(AlgebraicNumber(2)), Nemo.root(K(2), 3)
+const c3, qc3 = cbrt(AlgebraicNumber(3)), Nemo.root(K(3), 3)
 
 # Cases are (name, AlgebraicNumbers thunk, QQBar thunk or nothing).
 const CASES = Any[
@@ -65,9 +67,19 @@ const CASES = Any[
 	("x + y == y + x", () -> x + y == y + x, () -> qx + qy == qy + qx),
 	("(x + y)^2 == 5 + 2√6", () -> (x + y)^2 == 5 + 2s6, () -> (qx + qy)^2 == 5 + 2qs6),
 	("sqrt(x + y)", () -> sqrt(x + y), () -> sqrt(qx + qy)),
+	# rational operands
+	("2 * √6", () -> 2 * s6, () -> 2 * qs6),
+	("5 + √6", () -> 5 + s6, () -> 5 + qs6),
+	("√6 / 3", () -> s6 / 3, () -> qs6 / 3),
+	# general composed polynomials (c2 = ∛2, c3 = ∛3)
+	("c2 + y", () -> c2 + y, () -> qc2 + qy),
+	("c2 * c3", () -> c2 * c3, () -> qc2 * qc3),
+	("c2^2", () -> c2^2, () -> qc2^2),
+	("c2^3", () -> c2^3, () -> qc2^3),
+	("sqrt(1 + c2)", () -> sqrt(1 + c2), () -> sqrt(1 + qc2)),
 ]
 
 if abspath(PROGRAM_FILE) == @__FILE__
-	println("x = √2, y = √3\n")
+	println("x = √2, y = √3, c2 = ∛2, c3 = ∛3\n")
 	report(CASES)
 end

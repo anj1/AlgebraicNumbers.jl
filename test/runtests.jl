@@ -1,6 +1,7 @@
 using Test
 include("intervals.jl")
 include("algebraic.jl")
+include("fastpaths.jl")
 using AlgebraicNumbers
 import AlgebraicNumbers.inv_totient
 

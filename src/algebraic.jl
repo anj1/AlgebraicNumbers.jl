@@ -20,7 +20,14 @@
 # The box can be refined to any precision from `coeff` alone (interval
 # Newton iteration; exact rounding for rationals).
 #
-# Arithmetic is eager. For c = a ∘ b, a polynomial vanishing at c is built
+# Arithmetic is eager. Where the minimal polynomial of the result is known
+# algebraically it is computed directly, with no factorization: translation
+# and scaling by rationals, squaring, inversion, powers and products of pure
+# radicals (ᵈ√A with A rational), sums of pure quadratic radicals, sums of
+# numbers of coprime degrees, and n-th roots whose inflated polynomial
+# f(tⁿ) can be certified irreducible cheaply.
+#
+# In general, for c = a ∘ b, a polynomial vanishing at c is built
 # from the minimal polynomials of a and b (composed sums and products, see
 # newton.jl) and factored. An *enclosure* of c (not yet isolating) is
 # obtained by interval arithmetic on the isolating boxes of a and b; it is
@@ -243,17 +250,33 @@ function ==(a::AlgebraicNumber, b::AlgebraicNumber)
 	a === b && return true
 	a.coeff == b.coeff || return false
 	isrational(a) && return true
-	# Same irreducible f, each box isolating a root of it. If f' does not
-	# vanish on the hull of the boxes, f has at most one root there.
+	# Same irreducible f, each box isolating a root of it. Disjoint boxes
+	# hold different roots; if one box contains the other, the root in the
+	# smaller box is the unique root in the larger one. Otherwise, if f'
+	# does not vanish on the hull of the boxes, f has at most one root there.
+	r = same_root(a.box, b.box)
+	r === nothing || return r
 	df = derivative(a.coeff)
 	prec = max(current_prec(a.box), current_prec(b.box))
 	while true
 		A, B = refine!(a, prec), refine!(b, prec)
-		isdisjoint_box(A, B) && return false
+		r = same_root(A, B)
+		r === nothing || return r
 		contains_zero(evalpoly_interval(df, hull(A, B), prec + 16)) || return true
 		prec = next_prec(prec)
 	end
 end
+
+# For isolating boxes of roots of the same polynomial: whether they isolate
+# the same root, or `nothing` if that cannot be read off the boxes alone.
+function same_root(A::ComplexBox, B::ComplexBox)
+	isdisjoint_box(A, B) && return false
+	(issubset(A, B) || issubset(B, A)) && return true
+	return nothing
+end
+
+==(a::AlgebraicNumber, q::Union{Integer,Rational}) = isrational(a) && rational_value(a) == q
+==(q::Union{Integer,Rational}, a::AlgebraicNumber) = a == q
 
 # Must agree with `==`, which compares canonical minimal polynomials first.
 # Rational values hash like the corresponding `Rational`, so that hashing is
@@ -271,10 +294,118 @@ one(::Type{AlgebraicNumber}) = AlgebraicNumber(1)
 zero(::AlgebraicNumber) = zero(AlgebraicNumber)
 one(::AlgebraicNumber) = one(AlgebraicNumber)
 
+const RationalLike = Union{Integer,Rational}
+
+# Boxes of rationals: exact (a point) for dyadic rationals.
+isdyadic(q::Rational{BigInt}) = ispow2(denominator(q))
+rational_box(q::Rational{BigInt}, prec::Int) = ComplexBox(q, isdyadic(q) ? EXACT : prec)
+
+# For a pure radical α, i.e. one with minimal polynomial a tᵈ + c (d ≥ 2),
+# the pair (d, αᵈ) with αᵈ = -c/a rational; otherwise `nothing`.
+function pure_radical(a::AlgebraicNumber)
+	c = a.coeff
+	d = degree(c)
+	return d >= 2 && all(iszero, @view c[2:d]) ? (d, -c[1] // c[end]) : nothing
+end
+
+# The rational square of a pure quadratic radical, or `nothing`.
+function radical_square(a::AlgebraicNumber)
+	r = pure_radical(a)
+	return r !== nothing && r[1] == 2 ? r[2] : nothing
+end
+
+"""
+	binomial_factors(q, n)
+
+The distinct irreducible factors of tⁿ - q for rational q ≠ 0. By Capelli's
+theorem tⁿ - q is irreducible over ℚ iff q is not a p-th power for any
+prime p | n, and q ∉ -4ℚ⁴ when 4 | n; only otherwise is it factored.
+"""
+function binomial_factors(q::Rational{BigInt}, n::Int)
+	g = integer_poly(vcat([-q], zeros(Rational{BigInt}, n - 1), [one(q)]))
+	irreducible = all(p -> !is_rational_power(q, p), prime_divisors(n)) &&
+		!(n % 4 == 0 && is_rational_power(-q / 4, 4))
+	return irreducible ? [g] : irreducible_factors(g)
+end
+
+# Enclosures of a + b and a b from enclosures of the operands.
+sum_enclosure(a::AlgebraicNumber, b::AlgebraicNumber) = p -> refine!(a, p + 2) + refine!(b, p + 2)
+
+function product_enclosure(a::AlgebraicNumber, b::AlgebraicNumber)
+	return function (p)
+		A = refine!(a, p + max(mag(b.box), 0) + 2)
+		B = refine!(b, p + max(mag(A), 0) + 2)
+		return mul(A, B, p + 2)
+	end
+end
+
+# --- Rational operands: translation and scaling preserve irreducibility.
+
+"a + q for rational q."
+function add_rational(a::AlgebraicNumber, q::Rational{BigInt})
+	iszero(q) && return a
+	isrational(a) && return AlgebraicNumber(rational_value(a) + q)
+	g = shift_roots(a.coeff, q)
+	# Translating by a dyadic q maps the isolating box exactly onto an
+	# isolating box of a + q (and preserves the realness invariant).
+	isdyadic(q) && return unsafe_algebraic(g, a.box + rational_box(q, EXACT))
+	return certify([g], p -> refine!(a, p + 2) + rational_box(q, p + 2))
+end
+
+"q a for rational q."
+function scale_rational(a::AlgebraicNumber, q::Rational{BigInt})
+	iszero(q) && return zero(AlgebraicNumber)
+	isone(q) && return a
+	isrational(a) && return AlgebraicNumber(rational_value(a) * q)
+	g = scale_roots(a.coeff, q)
+	# Likewise, scaling by a dyadic q ≠ 0 maps isolating boxes exactly.
+	isdyadic(q) && return unsafe_algebraic(g, mul(a.box, rational_box(q, EXACT).re, EXACT))
+	return certify([g], function (p)
+		Q = rational_box(q, p + max(mag(a.box), 0) + 2)
+		return mul(refine!(a, p + max(mag(Q), 0) + 2), Q.re, p + 2)
+	end)
+end
+
++(a::AlgebraicNumber, q::RationalLike) = add_rational(a, Rational{BigInt}(q))
++(q::RationalLike, a::AlgebraicNumber) = add_rational(a, Rational{BigInt}(q))
+-(a::AlgebraicNumber, q::RationalLike) = add_rational(a, -Rational{BigInt}(q))
+-(q::RationalLike, a::AlgebraicNumber) = add_rational(-a, Rational{BigInt}(q))
+*(a::AlgebraicNumber, q::RationalLike) = scale_rational(a, Rational{BigInt}(q))
+*(q::RationalLike, a::AlgebraicNumber) = scale_rational(a, Rational{BigInt}(q))
+function /(a::AlgebraicNumber, q::RationalLike)
+	iszero(q) && throw(DivideError())
+	return scale_rational(a, inv(Rational{BigInt}(q)))
+end
+/(q::RationalLike, a::AlgebraicNumber) = scale_rational(inv(a), Rational{BigInt}(q))
+
+# --- General arithmetic
+
 function +(a::AlgebraicNumber, b::AlgebraicNumber)
-	isrational(a) && isrational(b) && return AlgebraicNumber(rational_value(a) + rational_value(b))
-	fs = irreducible_factors(composed_sum(a.coeff, b.coeff))
-	return certify(fs, p -> refine!(a, p + 2) + refine!(b, p + 2))
+	isrational(b) && return add_rational(a, rational_value(b))
+	isrational(a) && return add_rational(b, rational_value(a))
+	A, B = radical_square(a), radical_square(b)
+	A === nothing || B === nothing || return add_radicals(a, A, b, B)
+	f = composed_sum(a.coeff, b.coeff)
+	# If the degrees m, n are coprime then ℚ(α + β) = ℚ(α, β), which has
+	# degree mn (Isaacs, "Degrees of sums in a separable field extension",
+	# Proc. AMS 25, 1970), so the composed sum (of degree mn) is irreducible.
+	fs = gcd(degree(a.coeff), degree(b.coeff)) == 1 ? [f] : irreducible_factors(f)
+	return certify(fs, sum_enclosure(a, b))
+end
+
+# α + β for irrational α, β with α² = A, β² = B rational. If AB is not a
+# rational square, ℚ(α, β) has degree 4 and α + β is a primitive element, so
+# t⁴ - 2(A+B)t² + (A-B)² is its minimal polynomial. Otherwise β = ±kα with
+# k = √(B/A) = √(AB)/A rational, and α + β = (1 ± k)α.
+function add_radicals(a::AlgebraicNumber, A::Rational{BigInt}, b::AlgebraicNumber, B::Rational{BigInt})
+	r = rational_root(A * B, 2)
+	if r === nothing
+		f = integer_poly([(A - B)^2, zero(A), -2(A + B), zero(A), one(A)])
+		return certify([f], sum_enclosure(a, b))
+	end
+	k = r / A
+	c = b == scale_rational(a, k) ? 1 + k : 1 - k
+	return scale_rational(a, c)
 end
 
 function -(a::AlgebraicNumber)
@@ -285,15 +416,17 @@ end
 -(a::AlgebraicNumber, b::AlgebraicNumber) = a + (-b)
 
 function *(a::AlgebraicNumber, b::AlgebraicNumber)
-	(iszero(a) || iszero(b)) && return zero(AlgebraicNumber)
-	isrational(a) && isrational(b) && return AlgebraicNumber(rational_value(a) * rational_value(b))
-	a === b && return a^2       # composed_power is cheaper than composed_product
+	isrational(b) && return scale_rational(a, rational_value(b))
+	isrational(a) && return scale_rational(b, rational_value(a))
+	a === b && return square(a)
+	ra, rb = pure_radical(a), pure_radical(b)
+	if ra !== nothing && rb !== nothing && ra[1] == rb[1]
+		# Pure radicals of the same degree d: (αβ)ᵈ = αᵈ βᵈ is rational.
+		fs = binomial_factors(ra[2] * rb[2], ra[1])
+		return certify(fs, product_enclosure(a, b))
+	end
 	fs = irreducible_factors(composed_product(a.coeff, b.coeff))
-	return certify(fs, function (p)
-		A = refine!(a, p + max(mag(b.box), 0) + 2)
-		B = refine!(b, p + max(mag(A), 0) + 2)
-		return mul(A, B, p + 2)
-	end)
+	return certify(fs, product_enclosure(a, b))
 end
 
 # log2 of a lower bound for |z|, for a box not containing 0.
@@ -315,13 +448,29 @@ function inv(a::AlgebraicNumber)
 	end)
 end
 
-/(a::AlgebraicNumber, b::AlgebraicNumber) = a * inv(b)
+/(a::AlgebraicNumber, b::AlgebraicNumber) = isrational(b) ? a / rational_value(b) : a * inv(b)
+
+"a², whose minimal polynomial is computed directly (see `square_roots`)."
+function square(a::AlgebraicNumber)
+	isrational(a) && return AlgebraicNumber(rational_value(a)^2)
+	A = radical_square(a)
+	A === nothing || return AlgebraicNumber(A)
+	return certify([square_roots(a.coeff)], p -> pow_box(refine!(a, p + max(mag(a.box), 0) + 2), 2, p + 2))
+end
 
 function ^(a::AlgebraicNumber, n::Integer)
 	n < 0 && return inv(a)^(-n)
 	n == 0 && return one(AlgebraicNumber)
 	n == 1 && return a
 	isrational(a) && return AlgebraicNumber(rational_value(a)^n)
+	# Pure radical with aᵈ = A: aⁿ = A^(n÷d) a^(n mod d).
+	r = pure_radical(a)
+	if r !== nothing && n >= r[1]
+		q, m = divrem(n, r[1])
+		return iszero(m) ? AlgebraicNumber(r[2]^q) : scale_rational(a^m, r[2]^q)
+	end
+	# Repeated squaring needs no factorization.
+	iseven(n) && return square(a)^(n ÷ 2)
 	fs = irreducible_factors(composed_power(a.coeff, Int(n)))
 	k = ndigits(n; base = 2)
 	return certify(fs, p -> pow_box(refine!(a, p + (n - 1) * max(mag(a.box), 0) + k + 2), Int(n), p + k + 2))
@@ -337,7 +486,42 @@ function pow_box(z::ComplexBox, n::Int, prec::Int)
 	end
 end
 
-pow2(a::AlgebraicNumber) = a^2
+pow2(a::AlgebraicNumber) = square(a)
+
+"""
+	inflation_irreducible(a, n)
+
+A sufficient condition for f(tⁿ) to be irreducible, where f is the minimal
+polynomial of `a`. By Capelli's theorem f(tⁿ) is irreducible iff tⁿ - a is
+irreducible over K = ℚ(a), iff a ∉ K^p for every prime p | n and, when
+4 | n, a ∉ -4K⁴. Norms give cheap certificates: N(γ^p) = N(γ)^p, so a is
+not a p-th power if N(a) is not a rational p-th power (similarly for -4K⁴).
+For p = 2, a is also not a square if it has a negative real conjugate σ(a):
+σ maps K into ℝ, where squares are nonnegative.
+"""
+function inflation_irreducible(a::AlgebraicNumber, n::Int)
+	f = a.coeff
+	d = degree(f)
+	N = poly_norm(f)
+	for p in prime_divisors(n)
+		is_rational_power(N, p) || continue
+		p == 2 && has_negative_real_conjugate(a) && continue
+		return false
+	end
+	if n % 4 == 0
+		is_rational_power(N / (-4 // big(1))^d, 4) && return false
+	end
+	return true
+end
+
+function has_negative_real_conjugate(a::AlgebraicNumber)
+	f = a.coeff
+	sign_change_negative(f) && return true
+	isreal(a) || return false
+	# For even f, -a is a conjugate of the real a ≠ 0.
+	iseven_poly(f) && return true
+	return isnegative(a.box.re)
+end
 
 """
 	root(x::AlgebraicNumber, n::Integer)
@@ -350,16 +534,13 @@ function root(a::AlgebraicNumber, n::Integer)
 	n == 1 && return a
 	iszero(a) && return zero(AlgebraicNumber)
 	if isrational(a) && rational_value(a) > 0
-		q = rational_value(a)
-		rn = BigInt(Nemo.iroot(Nemo.ZZ(numerator(q)), n))
-		rd = BigInt(Nemo.iroot(Nemo.ZZ(denominator(q)), n))
-		if rn^n == numerator(q) && rd^n == denominator(q)
-			return AlgebraicNumber(rn // rd)
-		end
+		r = rational_root(rational_value(a), Int(n))
+		r === nothing || return AlgebraicNumber(r)
 	end
 	# By the invariant, a's box is either exactly real or off the real axis,
 	# so it only needs refining away from 0 to avoid the branch cut.
-	fs = irreducible_factors(inflate(a.coeff, Int(n)))
+	g = inflate(a.coeff, Int(n))
+	fs = inflation_irreducible(a, Int(n)) ? [g] : irreducible_factors(g)
 	return certify(fs, function (p)
 		A = refine!(a, p + 4)
 		contains_zero(A) && return nothing
