@@ -22,9 +22,9 @@
 #
 # Arithmetic is eager. Where the minimal polynomial of the result is known
 # algebraically it is computed directly, with no factorization: translation
-# and scaling by rationals, squaring, inversion, powers and products of pure
-# radicals (ᵈ√A with A rational), sums of pure quadratic radicals, sums of
-# numbers of coprime degrees, and n-th roots whose inflated polynomial
+# and scaling by rationals, integer powers, inversion, quadratic arithmetic,
+# sums and products in certified disjoint or recognized common fields,
+# and n-th roots whose inflated polynomial
 # f(tⁿ) can be certified irreducible cheaply.
 #
 # In general, for c = a ∘ b, a polynomial vanishing at c is built
@@ -380,17 +380,104 @@ end
 
 # --- General arithmetic
 
+# Write each quadratic as its centre plus a signed square root.
+function quadratic_parts(f)
+	u = -f[2] // (2 * f[3])
+	return u, u^2 - f[1] // f[3]
+end
+
+function quadratic_result(a, b, op, enclose)
+	u, A = quadratic_parts(a.coeff)
+	v, B = quadratic_parts(b.coeff)
+	k = rational_root(B / A, 2)
+	if k !== nothing
+		# b - v = ±k(a - u). Determine the sign by exact root comparison.
+		x = a - u
+		b - v == k * x || (k = -k)
+		return op === (+) ? (u + v) + (1 + k) * x :
+			(u * v + k * A) + (v + k * u) * x
+	end
+	# Distinct quadratic fields. Both sums and products have four
+	# conjugates (the product of two centred radicals was handled earlier).
+	if op === (+)
+		f = integer_poly([(A - B)^2, zero(A), -2(A + B), zero(A), one(A)])
+		f = shift_roots(f, u + v)
+	else
+		M, N = u^2 - A, v^2 - B
+		f = integer_poly([(M * N)^2, -4u * v * M * N, 4M * v^2 + 4N * u^2 - 2M * N, -4u * v, one(A)])
+	end
+	return certify([f], enclose)
+end
+
+# Try a short relation b = P(a)/q. Limit the lattice dimension even for
+# high-degree inputs. LLL only proposes a candidate, never certifies one.
+function field_result(a, b, op)
+	d = min(degree(a.coeff), 9)
+	bits = 192
+	A, B = refine!(a, bits + 48), refine!(b, bits + 48)
+	L = Nemo.zero_matrix(Nemo.ZZ, d + 1, d + 3)
+	Z = ComplexBox(1)
+	for i in 1:d+1
+		i == d + 1 && (Z = B)
+		L[i, i] = 1
+		L[i, d+2] = Z.re.lo << (bits - Z.re.exp)
+		L[i, d+3] = Z.im.lo << (bits - Z.im.exp)
+		Z = mul(Z, A, bits + 48)
+	end
+	R = Nemo.lll(L)
+	c = BigInt[BigInt(R[1, i]) for i in 1:d+1]
+	q = -pop!(c)
+	(iszero(q) || any(x -> nbits(abs(x)) > 16, c)) && return nothing
+
+	# Prove the chosen embedding: P(a)/q and b lie in a box on which
+	# b's polynomial is injective, and both satisfy it exactly.
+	Y = mul(evalpoly_interval(c, A, bits), rational_box(1 // q, bits).re, bits)
+	isdisjoint_box(Y, B) && return nothing
+	contains_zero(evalpoly_interval(derivative(b.coeff), hull(Y, B), bits)) && return nothing
+	Qx, _ = Nemo.polynomial_ring(Nemo.QQ, :x)
+	_, x = Nemo.number_field(Qx(a.coeff), :a; cached = false, check = false)
+	y = Qx(c)(x) / q
+	iszero(Qx(b.coeff)(y)) || return nothing
+	h = Nemo.minpoly(op(x, y))
+	return integer_poly([Rational{BigInt}(Nemo.coeff(h, i)) for i in 0:Nemo.degree(h)])
+end
+
+function binary_result(a, b, op, enclose)
+	f, g = a.coeff, b.coeff
+	m, n = degree(f), degree(g)
+	m == n == 2 && return quadratic_result(a, b, op, enclose)
+	if m == n
+		# For b = a + q the normalized traces determine q. Check the
+		# embedding before completing the square for a(a + q).
+		q = (f[m] // f[end] - g[n] // g[end]) / m
+		if !isdisjoint_box(a.box + rational_box(q, START_PREC), b.box) && a + q == b
+			return op === (+) ? 2a + q : square(a + q/2) - (q/2)^2
+		end
+	end
+	if linearly_disjoint(f, g)
+		# All pairs are conjugate. Coprime-degree sums have no repeats.
+		s = op === (+) ? composed_sum_sums(f, g) : composed_product_sums(f, g)
+		h = op === (+) && gcd(m, n) == 1 ? from_sums(s) : orbit_poly(s)
+		return certify([h], enclose)
+	end
+	f == g && m == 3 && return certify(pair_factors(f, op), enclose)
+	if max(m, n) % min(m, n) == 0
+		h = m >= n ? field_result(a, b, op) : field_result(b, a, op)
+		# A short relation in one direction can have a high-degree inverse.
+		h === nothing && m == n && (h = field_result(b, a, op))
+		h === nothing || return certify([h], enclose)
+	end
+	f == g && return certify(pair_factors(f, op), enclose)
+	h = op === (+) ? composed_sum(f, g) : composed_product(f, g)
+	return certify(irreducible_factors(h), enclose)
+end
+
 function +(a::AlgebraicNumber, b::AlgebraicNumber)
 	isrational(b) && return add_rational(a, rational_value(b))
 	isrational(a) && return add_rational(b, rational_value(a))
 	A, B = radical_square(a), radical_square(b)
 	A === nothing || B === nothing || return add_radicals(a, A, b, B)
-	f = composed_sum(a.coeff, b.coeff)
-	# If the degrees m, n are coprime then ℚ(α + β) = ℚ(α, β), which has
-	# degree mn (Isaacs, "Degrees of sums in a separable field extension",
-	# Proc. AMS 25, 1970), so the composed sum (of degree mn) is irreducible.
-	fs = gcd(degree(a.coeff), degree(b.coeff)) == 1 ? [f] : irreducible_factors(f)
-	return certify(fs, sum_enclosure(a, b))
+	return binary_result(a, b, +, sum_enclosure(a, b))
 end
 
 # α + β for irrational α, β with α² = A, β² = B rational. If AB is not a
@@ -413,7 +500,7 @@ function -(a::AlgebraicNumber)
 	return unsafe_algebraic(negate_roots(a.coeff), -a.box)
 end
 
--(a::AlgebraicNumber, b::AlgebraicNumber) = a + (-b)
+-(a::AlgebraicNumber, b::AlgebraicNumber) = a == b ? zero(a) : a + (-b)
 
 function multiply_quadratic_radicals(a::AlgebraicNumber, b::AlgebraicNumber, P::Rational{BigInt})
 	r = rational_root(P, 2)
@@ -441,8 +528,7 @@ function *(a::AlgebraicNumber, b::AlgebraicNumber)
 		fs = binomial_factors(P, ra[1])
 		return certify(fs, product_enclosure(a, b))
 	end
-	fs = irreducible_factors(composed_product(a.coeff, b.coeff))
-	return certify(fs, product_enclosure(a, b))
+	return binary_result(a, b, *, product_enclosure(a, b))
 end
 
 # log2 of a lower bound for |z|, for a box not containing 0.
@@ -487,9 +573,10 @@ function ^(a::AlgebraicNumber, n::Integer)
 	end
 	# Repeated squaring needs no factorization.
 	iseven(n) && return square(a)^(n ÷ 2)
-	fs = irreducible_factors(composed_power(a.coeff, Int(n)))
-	k = ndigits(n; base = 2)
-	return certify(fs, p -> pow_box(refine!(a, p + (n - 1) * max(mag(a.box), 0) + k + 2), Int(n), p + k + 2))
+	e = Int(n)
+	f = orbit_poly(composed_power_sums(a.coeff, e))
+	k = ndigits(e; base = 2)
+	return certify([f], p -> pow_box(refine!(a, p + (e - 1) * max(mag(a.box), 0) + k + 2), e, p + k + 2))
 end
 
 function pow_box(z::ComplexBox, n::Int, prec::Int)
@@ -574,7 +661,7 @@ conj(a::AlgebraicNumber) = isreal(a) ? a : unsafe_algebraic(a.coeff, conj(a.box)
 function real(a::AlgebraicNumber)
 	isreal(a) && return a
 	# (a + conj a) / 2
-	fs = irreducible_factors(scale_roots_down(composed_sum(a.coeff, a.coeff), 2))
+	fs = [scale_roots_down(f, 2) for f in pair_factors(a.coeff, +)]
 	return certify(fs, p -> ComplexBox(refine!(a, p).re))
 end
 
@@ -587,9 +674,9 @@ function imag(a::AlgebraicNumber)
 end
 
 function abs2(a::AlgebraicNumber)
-	isrational(a) && return AlgebraicNumber(abs2(rational_value(a)))
+	isreal(a) && return square(a)
 	# a · conj a
-	fs = irreducible_factors(composed_product(a.coeff, a.coeff))
+	fs = pair_factors(a.coeff, *)
 	return certify(fs, p -> ComplexBox(abs2_interval(refine!(a, p + max(mag(a.box), 0) + 3), p + 2)))
 end
 

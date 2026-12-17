@@ -196,3 +196,83 @@ end
 	rs = all_roots(f)
 	@test count(r -> r == rs[1], rs) == 1
 end
+
+@testset "quadratic fields" begin
+	x, y = sqrt(AlgebraicNumber(2)), sqrt(AlgebraicNumber(-3))
+	for a in (x, 1 + x, (1 - y)/3), b in (2 - x, (y + 1)/2, 3 + 2x, y)
+		for (op, compose) in ((+, composed_sum), (*, composed_product))
+			z = op(a, b)
+			@test minpoly(z) in irreducible_factors(compose(minpoly(a), minpoly(b)))
+			@test c64(z) ≈ op(c64(a), c64(b)) atol = 1e-14
+		end
+	end
+end
+
+@testset "single orbit and modular certificates" begin
+	A = AlgebraicNumbers
+	@test exp_alg(2//9)^big(3) == exp_alg(2//3)
+	@test (exp_alg(2//3)/3)^3 == 1//27
+	rng = MersenneTwister(42)
+	fs = random_irreducibles(rng, 16)
+	certified = 0
+	for f in fs
+		@test !A.linearly_disjoint(f, f)
+		@test !A.linearly_disjoint(f, shift_roots(f, big(1)//3))
+		for k in (3, 5)
+			@test [A.orbit_poly(A.composed_power_sums(f, k))] == irreducible_factors(composed_power(f, k))
+		end
+		for g in fs
+			A.linearly_disjoint(f, g) || continue
+			gcd(degree(f), degree(g)) > 1 && (certified += 1)
+			for sums in (A.composed_sum_sums, A.composed_product_sums)
+				s = sums(f, g)
+				@test [A.orbit_poly(s)] == irreducible_factors(A.from_sums(s))
+			end
+		end
+	end
+	@test certified > 0
+end
+
+@testset "distinct conjugates and common fields" begin
+	A = AlgebraicNumbers
+	f = BigInt[-3, -3, 0, 0, 2]
+	@test irreducible_factors(f) == [f]
+	for (op, compose, diag) in ((+, composed_sum, scale_roots(f, big(2)//1)), (*, composed_product, square_roots(f)))
+		h = A.distinct_pairs(f, op)
+		@test degree(h) == 6
+		@test canonical_poly(A.polymul(diag, A.polymul(h, h))) == compose(f, f)
+	end
+	for q in (0, 1, 1//2, -3//7, 11//6, 2//9)
+		@test cos_alg(q) == real(exp_alg(q))
+		@test sin_alg(q) == imag(exp_alg(q))
+	end
+	a, b = cos_alg(2//101), cos_alg(14//101)
+	@test degree(minpoly(a)) == 50
+	for op in (+, *)
+		h = A.field_result(a, b, op)
+		@test h !== nothing
+		h === nothing && continue
+		z = op(a, b)
+		@test minpoly(z) == h
+		@test op(b, a) == z
+		@test c64(z) ≈ op(cospi(2/101), cospi(14/101))
+		@test check_isolated(z)
+	end
+end
+
+
+@testset "common field embeddings" begin
+	x = cbrt(AlgebraicNumber(2))
+	for a in (x, exp_alg(2//5), x/3)
+		b = a^2 + 1//3
+		for (op, compose) in ((+, composed_sum), (*, composed_product))
+			z = op(a, b)
+			@test minpoly(z) in irreducible_factors(compose(minpoly(a), minpoly(b)))
+			@test c64(z) ≈ op(c64(a), c64(b))
+			@test op(a, a + 1//3) == op(a + 1//3, a)
+		end
+	end
+	u, v, w = all_roots(BigInt[-2, 0, 0, 1])
+	@test u + v == -w
+	@test u * v == 2 / w
+end

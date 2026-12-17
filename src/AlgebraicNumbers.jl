@@ -13,6 +13,7 @@ export minpoly
 include("intervals.jl")
 include("polynomials.jl")
 include("newton.jl")
+include("modular.jl")
 include("elementary.jl")
 include("algebraic.jl")
 include("trig.jl")

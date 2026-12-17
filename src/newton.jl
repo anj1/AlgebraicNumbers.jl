@@ -69,18 +69,64 @@ end
 # Polynomial with roots γ from a polynomial h with roots c γ: h(c t).
 unscale(h::Vector{BigInt}, c::BigInt) = isone(c) ? canonical_poly(h) : scale_roots(h, 1 // c)
 
+# Each composed polynomial below is computed as the power sums s of
+# scaled roots c γ (algebraic integers, so s is an integer vector), from
+# which `from_sums` recovers the full polynomial and `orbit_poly` the
+# minimal polynomial when all its roots are conjugate.
+
+from_sums((s, c)::Tuple{Vector{BigInt},BigInt}) = unscale(from_power_sums(s), c)
+orbit_poly((s, c)::Tuple{Vector{BigInt},BigInt}) = unscale(single_orbit_poly(s), c)
+
+"""
+	single_orbit_poly(s)
+
+The monic polynomial p with H = p^k, where H is the monic polynomial with
+power sums `s` (s[i+1] = p_i, s[1] = deg H) and k is as large as possible.
+
+When the roots of H form a single Galois orbit (with multiplicity) — e.g.
+the k-th powers of the conjugates of α, or the products α_i β_j of the
+conjugates of α and β when ℚ(α) and ℚ(β) are linearly disjoint (the Galois
+group then acts transitively on the pairs (α_i, β_j)) — every root occurs
+equally often, so H is a power of the minimal polynomial p of its roots.
+That is found here without factoring or gcds: p^k has power sums k·s(p),
+so k divides every s_i; for each such k, from the largest, p is recovered
+from the first deg H / k sums s_i / k and accepted if its power sums agree
+with s / k up to deg H (they then determine H = p^k exactly).
+"""
+function single_orbit_poly(s::Vector{BigInt})
+	N = length(s) - 1
+	G = big(N)
+	for i in 2:N+1
+		isone(G) && break
+		G = gcd(G, s[i])
+	end
+	isone(G) && return from_power_sums(s)
+	for k in sort!(divisors(Int(G)); rev = true)
+		k == 1 && break
+		d = N ÷ k
+		t = s .÷ k
+		p = from_power_sums(t[1:d+1])
+		power_sums(p, N + 1) == t && return p
+	end
+	return from_power_sums(s)
+end
+
+divisors(n::Int) = [d for d in 1:n if n % d == 0]
+
 """
 	composed_product(p, q)
 
 Polynomial whose roots are all products `α β` of roots of `p` and `q`
 (with multiplicity), in canonical integer form.
 """
-function composed_product(f::Vector{BigInt}, g::Vector{BigInt})
+composed_product(f::Vector{BigInt}, g::Vector{BigInt}) = from_sums(composed_product_sums(f, g))
+
+function composed_product_sums(f::Vector{BigInt}, g::Vector{BigInt})
 	N = degree(f) * degree(g)
 	a, b = f[end], g[end]
 	pf = power_sums(monic_scaled(f, a), N + 1)
 	pg = power_sums(monic_scaled(g, b), N + 1)
-	return unscale(from_power_sums(pf .* pg), a * b)
+	return pf .* pg, a * b
 end
 
 """
@@ -89,11 +135,12 @@ end
 Polynomial whose roots are all sums `α + β` of roots of `p` and `q`
 (with multiplicity), in canonical integer form.
 """
-function composed_sum(f::Vector{BigInt}, g::Vector{BigInt})
-	N = degree(f) * degree(g)
+composed_sum(f::Vector{BigInt}, g::Vector{BigInt}) = from_sums(composed_sum_sums(f, g))
+
+function composed_sum_sums(f::Vector{BigInt}, g::Vector{BigInt}, N = degree(f) * degree(g))
 	c = f[end] * g[end]
 	pf = power_sums(monic_scaled(f, c), N + 1)
-	pg = power_sums(monic_scaled(g, c), N + 1)
+	pg = f === g ? pf : power_sums(monic_scaled(g, c), N + 1)
 	# Power sums of α + β: Σ_j C(k, j) p_j(f) p_{k-j}(g).
 	s = Vector{BigInt}(undef, N + 1)
 	for k in 0:N
@@ -105,7 +152,7 @@ function composed_sum(f::Vector{BigInt}, g::Vector{BigInt})
 		end
 		s[k+1] = acc
 	end
-	return unscale(from_power_sums(s), c)
+	return s, c
 end
 
 """
@@ -114,9 +161,39 @@ end
 Polynomial whose roots are the `k`-th powers `α^k` of the roots of `p`
 (with multiplicity), in canonical integer form.
 """
-function composed_power(f::Vector{BigInt}, k::Int)
+composed_power(f::Vector{BigInt}, k::Int) = from_sums(composed_power_sums(f, k))
+
+function composed_power_sums(f::Vector{BigInt}, k::Int)
 	d = degree(f)
 	a = f[end]
 	p = power_sums(monic_scaled(f, a), d * k + 1)
-	return unscale(from_power_sums(p[1:k:end]), a^k)
+	return p[1:k:end], a^k
+end
+
+
+# Unordered pairs of distinct conjugates. Subtract the diagonal terms
+# (2α_i)^k or α_i^(2k) and halve the remaining ordered-pair sums.
+function distinct_pairs(f::Vector{BigInt}, op)
+	d = degree(f)
+	N = d * (d - 1) ÷ 2
+	a = f[end]
+	if op === (+)
+		s, c = composed_sum_sums(f, f, N)
+		p = power_sums(monic_scaled(f, c), N + 1)
+		for k in 0:N
+			s[k+1] = (s[k+1] - (p[k+1] << k)) >> 1
+		end
+	else
+		c = a^2
+		p = power_sums(monic_scaled(f, a), 2N + 1)
+		s = [(p[k+1]^2 - p[2k+1]) >> 1 for k in 0:N]
+	end
+	return from_sums((s, c))
+end
+
+# For a cubic each pair is determined by the omitted root. Its sum is
+# the trace minus that root, and its product is the norm divided by it.
+function pair_factors(f, op)
+	h = distinct_pairs(f, op)
+	return degree(f) <= 3 ? [h] : irreducible_factors(h)
 end

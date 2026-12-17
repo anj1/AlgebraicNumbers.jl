@@ -60,6 +60,11 @@ const i8, qi8 = sqrt(AlgebraicNumber(-8)), sqrt(K(-8))
 const c2, qc2 = cbrt(AlgebraicNumber(2)), Nemo.root(K(2), 3)
 const c3, qc3 = cbrt(AlgebraicNumber(3)), Nemo.root(K(3), 3)
 
+const a101, b101 = cos_alg(2//101), cos_alg(14//101)
+const quartic = AlgebraicNumber([-1, -1, 0, 0, 1], 1.2207440846057596)
+const other_quartic = AlgebraicNumber([-2, -2, 0, 0, 1], 1.494530180479274)
+const shifted = quartic + 1
+
 # Cases are (name, AlgebraicNumbers thunk, QQBar thunk or nothing).
 const CASES = Any[
 	("x == x", () -> x == x, () -> qx == qx),
@@ -81,6 +86,11 @@ const CASES = Any[
 	("c2 * c3", () -> c2 * c3, () -> qc2 * qc3),
 	("c2^2", () -> c2^2, () -> qc2^2),
 	("c2^3", () -> c2^3, () -> qc2^3),
+	("quartic * quartic", () -> quartic * other_quartic, nothing),
+	("quartic * (quartic + 1)", () -> quartic * shifted, nothing),
+	("quartic^5", () -> quartic^5, nothing),
+	("cos_alg(2//101)", () -> cos_alg(2//101), nothing),
+	("cos(2π/101) + cos(14π/101)", () -> a101 + b101, nothing),
 	("sqrt(1 + c2)", () -> sqrt(1 + c2), () -> sqrt(1 + qc2)),
 ]
 

@@ -17,8 +17,15 @@ function exp_alg(q::Rational)
 end
 exp_alg(q::Integer) = exp_alg(q // 1)
 
-cos_alg(q::Union{Rational,Integer}) = real(exp_alg(q))
-sin_alg(q::Union{Rational,Integer}) = imag(exp_alg(q))
+function cos_alg(q::Union{Rational,Integer})
+	r = mod(Rational{BigInt}(q), 2)
+	m = Int(denominator(r / 2))
+	# Twice the real part of a primitive m-th root of unity.
+	f = from_nemo(Nemo.cos_minpoly(m, Nemo.gen(zzx())))
+	return certify([scale_roots_down(f, 2)], p -> ComplexBox(exp_ipi_box(r, p).re))
+end
+
+sin_alg(q::Union{Rational,Integer}) = cos_alg(1 // 2 - Rational{BigInt}(q))
 
 # checks if a polynomial is equal to any of the
 # cyclotomic polynomials n in a list of candidates
