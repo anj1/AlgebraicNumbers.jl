@@ -1,5 +1,6 @@
 module AlgebraicNumbers
 
+using MPFR_jll: libmpfr
 import Nemo
 
 export AlgebraicNumber

@@ -57,7 +57,7 @@ end
 
 function mpfr_rootn(x::BigFloat, n::Int)
 	z = BigFloat(; precision = precision(x))
-	ccall((:mpfr_rootn_ui, Base.MPFR.libmpfr), Int32,
+	ccall((:mpfr_rootn_ui, libmpfr), Int32,
 		(Ref{BigFloat}, Ref{BigFloat}, Culong, Base.MPFR.MPFRRoundingMode),
 		z, x, n, Base.MPFR.MPFRRoundNearest)
 	return z
