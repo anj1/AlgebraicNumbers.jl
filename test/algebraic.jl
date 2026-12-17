@@ -1,0 +1,123 @@
+# Tests of the certified representation.
+
+using Test
+using AlgebraicNumbers
+import AlgebraicNumbers: evalpoly_interval, derivative, contains_zero, isreal_exact
+
+const ii = sqrt(AlgebraicNumber(-1))
+const s2 = sqrt(AlgebraicNumber(2))
+
+# The invariant: the box contains exactly one root of the minimal polynomial
+# (0 ∈ f(box) and 0 ∉ f'(box)), and is exactly real or off the real axis.
+function check_isolated(x)
+	f = minpoly(x)
+	length(f) == 2 && return isreal_exact(x.box)
+	B = x.box
+	return contains_zero(evalpoly_interval(f, B, 200)) &&
+		!contains_zero(evalpoly_interval(derivative(f), B, 200)) &&
+		(isreal_exact(B) || !contains_zero(B.im))
+end
+
+@testset "isolation invariant" begin
+	for x in (s2, s2 + sqrt(AlgebraicNumber(3)), root(AlgebraicNumber(-1), 5),
+			cbrt(AlgebraicNumber(-2)), exp_alg(3//7), cos_alg(1//9), (1 + ii)^4 / 3)
+		@test check_isolated(x)
+	end
+end
+
+@testset "exact equality" begin
+	# Close but distinct values.
+	approx2 = AlgebraicNumber(big"14142135623730950488016887242096980785696718753769" // big(10)^49)
+	@test s2 != approx2
+	@test s2 + 1 // big(10)^40 != s2
+	z = 1 + ii / big(10)^30
+	@test z != conj(z)
+	@test z == conj(conj(z))
+	@test !isreal(z) && isreal(z * conj(z))
+
+	# Huge and tiny magnitudes.
+	H = AlgebraicNumber(big(2)^300)
+	@test H + s2 - H == s2
+	@test sqrt(AlgebraicNumber(1 // big(10)^60)) == AlgebraicNumber(1 // big(10)^30)
+	@test s2 / big(10)^50 != s2 / (big(10)^50 + 1)
+
+	# Different constructions of the same number.
+	@test 2 / s2 == s2
+	@test sqrt(AlgebraicNumber(8)) / 2 == s2
+	@test (s2 + sqrt(AlgebraicNumber(3)))^2 == 5 + 2 * sqrt(AlgebraicNumber(6))
+
+	# Conjugates share a minimal polynomial but are different numbers.
+	@test s2 != -s2
+	@test exp_alg(1//3) != exp_alg(-1//3)
+	@test conj(exp_alg(1//3)) == exp_alg(-1//3)
+end
+
+@testset "hashing" begin
+	@test length(Set([s2, sqrt(AlgebraicNumber(8)) / 2, 2 / s2, -s2])) == 2
+	d = Dict(s2 => 1)
+	@test d[2 / s2] == 1
+	@test hash(s2 * s2) == hash(2)
+	@test hash(AlgebraicNumber(3//4)) == hash(3//4)
+end
+
+@testset "branch cuts and roots" begin
+	@test sqrt(AlgebraicNumber(-4)) == 2ii
+	@test cbrt(AlgebraicNumber(-8)) == 1 + sqrt(AlgebraicNumber(3)) * ii   # principal
+	w = (1 + ii)^4                       # -4, from a non-real computation
+	@test isreal(w) && w == -4
+	@test sqrt(w) == 2ii
+	@test sqrt(exp_alg(1//3)^3) == ii   # (-1) computed via roots of unity
+	@test root(AlgebraicNumber(16), 4) == 2
+	@test root(AlgebraicNumber(16), -4) == 1//2
+	@test sqrt(AlgebraicNumber(0)) == 0
+	@test sqrt(s2 - s2) == 0
+end
+
+@testset "zero and division" begin
+	@test iszero(s2 * s2 - 2)
+	@test !iszero(s2 * s2 - 2 + 1 // big(10)^60)
+	@test_throws DivideError inv(s2 * s2 - 2)
+	@test_throws DivideError 1 / (s2 * s2 - 2)
+	@test isone(s2 / s2)
+end
+
+@testset "construction" begin
+	@test AlgebraicNumber(0.1) == 3602879701896397 // 36028797018963968
+	@test AlgebraicNumber(1.5 + 2.0im) == 3//2 + 2ii
+	@test AlgebraicNumber(BigInt[-2, 0, 1], 1.4) == s2
+	@test AlgebraicNumber(BigInt[-2, 0, 1], -1.4) == -s2
+	@test AlgebraicNumber([1, 0, 1], 0.1 - 1.0im) == -ii
+	@test AlgebraicNumber([-6, 1, 1], 2.1) == 2          # reducible: (x - 2)(x + 3)
+	@test_throws ArgumentError AlgebraicNumber(BigInt[-2, 0, 1], 0.0)   # ambiguous
+	# BigFloats convert exactly, whatever the global precision
+	v = setprecision(() -> BigFloat(1) / 3, BigFloat, 300)
+	@test setprecision(() -> AlgebraicNumber(v), BigFloat, 53) == AlgebraicNumber(v)
+	@test setprecision(() -> log_alg(exp_alg(1//9)), BigFloat, 40) == 1//9
+	@test convert(Int, s2^2) === 2
+	@test_throws InexactError convert(Int, s2)
+	@test convert(Rational{BigInt}, AlgebraicNumber(3//4)) == 3//4
+end
+
+@testset "real, imag, abs" begin
+	z = exp_alg(1//6)
+	@test real(z) == sqrt(AlgebraicNumber(3)) / 2
+	@test imag(z) == 1//2
+	@test abs(z) == 1
+	@test abs(AlgebraicNumber(3 + 4im)) == 5
+	@test abs(-s2) == s2
+	@test isreal(real(z)) && isreal(imag(z))
+end
+
+@testset "chains" begin
+	s3 = sqrt(AlgebraicNumber(3))
+	s = AlgebraicNumber(0)
+	for k in 1:30
+		s += s2 / k
+	end
+	H = sum(1 // big(k) for k in 1:30)
+	@test s == H * s2
+	@test s != H * s3
+	z = (s2 + s3)^2 - 2 * sqrt(AlgebraicNumber(6)) - 5
+	@test iszero(z)
+	@test_throws DivideError inv(z)
+end

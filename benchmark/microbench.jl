@@ -40,7 +40,7 @@ function report(cases)
 			line *= lpad("—", 14) * lpad("—", 10)
 		else
 			t2, _ = measure(theirs)
-			line *= lpad(fmt_us(t2) * " μs", 14) * lpad(string(round(t1 / t2; digits = 1), "×"), 10)
+			line *= lpad(fmt_us(t2) * " μs", 14) * lpad(string(round(t1 / t2; sigdigits = 2), "×"), 10)
 		end
 		println(line)
 	end
@@ -53,12 +53,18 @@ const K = Nemo.algebraic_closure(Nemo.QQ)
 const qx = sqrt(K(2))
 const qy = sqrt(K(3))
 
+const s6, qs6 = sqrt(AlgebraicNumber(6)), sqrt(K(6))
+
 # Cases are (name, AlgebraicNumbers thunk, QQBar thunk or nothing).
 const CASES = Any[
 	("x == x", () -> x == x, () -> qx == qx),
 	("x + y", () -> x + y, () -> qx + qy),
 	("x * x", () -> x * x, () -> qx * qx),
 	("pow2(x)", () -> pow2(x), nothing),
+	("x * y", () -> x * y, () -> qx * qy),
+	("x + y == y + x", () -> x + y == y + x, () -> qx + qy == qy + qx),
+	("(x + y)^2 == 5 + 2√6", () -> (x + y)^2 == 5 + 2s6, () -> (qx + qy)^2 == 5 + 2qs6),
+	("sqrt(x + y)", () -> sqrt(x + y), () -> sqrt(qx + qy)),
 ]
 
 if abspath(PROGRAM_FILE) == @__FILE__
