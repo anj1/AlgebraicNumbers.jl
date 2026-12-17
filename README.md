@@ -48,7 +48,15 @@ y = sqrt(x)
 assert((y^2 - 1)^2 == 6)
 ```
 
-Even *more* generally, arbitrary root-taking operations are possible. That is, you can represent the root of any polynomial (with integer, rational, or algebraic coefficients) as an algebraic number, even if that root doesn't have a representation in terms of a sequence of +, -, /, *, and root-taking operations.
+Even *more* generally, arbitrary root-taking operations are possible. That is, you can represent the root of any polynomial (with integer, rational, or algebraic coefficients) as an algebraic number, even if that root doesn't have a representation in terms of a sequence of +, -, /, *, and root-taking operations. To pick a root of an integer polynomial, give its coefficients (constant term first) and an approximation of the root; the root is certified, and an error is thrown if the approximation does not single out one root:
+
+```julia
+# the real root of x^5 - x - 1, which is not expressible in radicals
+r = AlgebraicNumber([-1, -1, 0, 0, 0, 1], 1.17)
+assert(r^5 == r + 1)
+```
+
+The minimal polynomial of an algebraic number (integer coefficients, constant term first) is given by `minpoly(x)`.
 
 #### Displaying algebraic numbers
 
@@ -68,9 +76,16 @@ julia> AlgebraicNumber(2)
 
 #### Internal implementation
 
-Computer algebra systems (CASes) also allow you to represent algebraic numbers, but the method they use is somewhat different. In CAS systems, numbers are typically represented using the expressions used to generate them. So `sqrt(2)` would be literally represented as `sqrt(2)`. Thus `^2` and `sqrt` cancel out to give `2`. That approach is flexible but it has a fairly large computational cost. The way algebraic numbers are represented here is different - they are represented as discrete roots of minimal polynomials. This approach is a bit more limiting (for example, the `exp()` of an algebraic number is not necessarily an algebraic number) but it is more computationally efficient and allows doing things like equality testing very rapidly and in a way that is always guaranteed to give the correct result, no matter how complicated the algebraic number is. This is something that CAS systems often cannot do.
+Computer algebra systems (CASes) also allow you to represent algebraic numbers, but the method they use is somewhat different. In CAS systems, numbers are typically represented using the expressions used to generate them. So `sqrt(2)` would be literally represented as `sqrt(2)`. Thus `^2` and `sqrt` cancel out to give `2`. That approach is flexible but it has a fairly large computational cost. The way algebraic numbers are represented here is different - they are represented as discrete roots of minimal polynomials. This approach is a bit more limiting (for example, the `exp()` of an algebraic number is not necessarily an algebraic number) but it allows doing things like equality testing in a way that is always guaranteed to give the correct result, no matter how complicated the algebraic number is. This is something that CAS systems often cannot do.
 
-The tradeoff in using the minimal polynomial representation is that operations like addition and multiplication become non-trivial to compute, since we need to compute a new minimal polynomial, and this involves computation of [resultants](http://specfun.inria.fr/bostan/publications/BoFlSaSc06.pdf) and polynomial factoring. The code for computing resultants has been written in pure julia (in `newton.jl`) and the polynomial factorization is done using the FLINT library, wrapped with the excellent [Nemo.jl](https://github.com/wbhart/Nemo.jl) package. If you are just using this package, though, you usually do not need to worry about any of this.
+Concretely, an algebraic number is stored as its minimal polynomial together with a *certified isolating box*: a rectangle in the complex plane, with endpoints that are dyadic rationals (integers divided by powers of two), that provably contains exactly one root of the polynomial. No floating-point approximation is ever trusted:
+
+- The box can be refined to any precision using exact integer arithmetic (interval Newton iteration on the minimal polynomial).
+- To compute e.g. `x + y`, a polynomial vanishing at the result is computed with [composed sums and products](http://specfun.inria.fr/bostan/publications/BoFlSaSc06.pdf) (pure Julia, in `newton.jl`) and factored with the FLINT library (wrapped by [Nemo.jl](https://github.com/Nemocas/Nemo.jl)). Interval arithmetic on the boxes of `x` and `y` gives an enclosure of the result, which is refined until all factors but one are excluded, and then until it contains no other root of that factor: the derivative must not vanish on it. Enclosures of roots and of roots of unity use correctly rounded MPFR with explicit error bounds.
+- Real numbers are recognised exactly and get an imaginary part that is exactly zero.
+- Two numbers are equal iff their minimal polynomials are equal and their boxes contain the same root.
+
+If you are just using this package, though, you usually do not need to worry about any of this.
 
 See [this blog post](https://pseudoprofound.wordpress.com/2016/07/09/some-fun-with-algebraic-numbers/) for some more description and some neat examples.
 
