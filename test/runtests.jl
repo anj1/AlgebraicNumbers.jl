@@ -1,4 +1,5 @@
 using Test
+include("intervals.jl")
 using AlgebraicNumbers
 import AlgebraicNumbers.inv_totient
 

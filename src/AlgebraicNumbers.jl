@@ -11,6 +11,7 @@ export log_alg,acos_alg,asin_alg
 export pow2
 
 
+include("intervals.jl")
 include("algebraic.jl")
 include("trig.jl")
 include("promote.jl")
