@@ -1,47 +1,18 @@
 using Test
+include("intervals.jl")
+include("algebraic.jl")
 using AlgebraicNumbers
 import AlgebraicNumbers.inv_totient
-
-function test1(n)
-	coeff = rand(1:10,n+1)
-	a = AlgebraicNumber(coeff, Complex{BigFloat}(0.0), BigFloat(0.0))
-	a.apprx = prec_roots(a.coeff)[rand(1:n)]
-	calc_precision!(a)
-	a = simplify(a)
-	@show a.coeff, convert(Complex{Float64},a.apprx), a.prec
-	b = root(a,2)
-	#b = a*a
-	@show b.coeff, convert(Complex{Float64},b.apprx), b.prec
-	#c = root(b,2)
-	c = b*b
-	#c = pow2(b)
-	@show c.coeff, convert(Complex{Float64},c.apprx), c.prec
-end
-
-function test2(n)
-	coeff = rand(1:10,n+1)
-	a = AlgebraicNumber(coeff, BigFloat(0.0), BigFloat(0.0))
-	a.apprx = roots(a.coeff)[rand(1:n)]
-	calc_precision!(a)
-
-	coeff = rand(1:10,n+1)
-	b = AlgebraicNumber(coeff, BigFloat(0.0), BigFloat(0.0))
-	b.apprx = roots(b.coeff)[rand(1:n)]
-	calc_precision!(b)
-
-	c = a*b
-	abs(roots(c.coeff) .- c.apprx)
-end
 
 function test3()
 	a = sqrt(AlgebraicNumber(2))
 	b = sqrt(AlgebraicNumber(3))
 	axb = a*b
-	# @show axb, axb.coeff
-	@test abs(AlgebraicNumbers.confirm_algnumber(axb)) < 1e-10
+	@test minpoly(axb) == BigInt[-6, 0, 1]
+	@test axb == sqrt(AlgebraicNumber(6))
 	apb = a+b
-	# @show apb, apb.coeff
-	@test abs(AlgebraicNumbers.confirm_algnumber(apb)) < 1e-10
+	@test minpoly(apb) == BigInt[1, 0, -10, 0, 1]
+	@test apb^2 == 5 + 2*sqrt(AlgebraicNumber(6))
 end
 
 function test4()
@@ -165,6 +136,36 @@ test_show()
 test_log_alg()
 test_trig_alg()
 
+function test_exact_equality()
+	# Coefficients must be compared exactly, not as floats.
+	x = big(2)^300
+	@test AlgebraicNumber(x) != AlgebraicNumber(x + 1)
+	@test AlgebraicNumber(x) == AlgebraicNumber(x)
+	@test AlgebraicNumber(x // 3) != AlgebraicNumber((x + 1) // 3)
+
+	# Minimal polynomials are canonical: primitive, positive leading coefficient.
+	@test AlgebraicNumber(-3//4).coeff == BigInt[3, 4]
+	@test AlgebraicNumber(BigInt[4, -2], Complex{BigFloat}(2)).coeff == BigInt[-2, 1]
+end
+
+function test_hash()
+	# hash must be consistent with isequal, including across types.
+	for v in (0, 1, -7, big(2)^100, 3//4, -5//2)
+		a = AlgebraicNumber(v)
+		@test isequal(a, v)
+		@test hash(a) == hash(v)
+	end
+	@test hash(sqrt(AlgebraicNumber(2))^2) == hash(2)
+	@test hash(sqrt(AlgebraicNumber(2))) == hash(sqrt(AlgebraicNumber(8)) / 2)
+
+	d = Dict(AlgebraicNumber(1) => :one)
+	@test haskey(d, 1)
+	@test length(Set([AlgebraicNumber(2), sqrt(AlgebraicNumber(4)), 2])) == 1
+end
+
+test_exact_equality()
+test_hash()
+
 # testcase of issue #5
 @test AlgebraicNumber(1)+sqrt(AlgebraicNumber(-1)) != AlgebraicNumber(2)
 
@@ -184,4 +185,4 @@ sqrt6_ = root(AlgebraicNumber(6),2)
 #
 an=root(root(AlgebraicNumber(3),2) + AlgebraicNumber(-1),2)
 b = an*an
-@test abs(AlgebraicNumbers.confirm_algnumber(b)) < 1e-10
+@test b == sqrt(AlgebraicNumber(3)) - 1
